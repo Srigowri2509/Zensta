@@ -47,33 +47,45 @@ class _AdUnlockButtonState extends ConsumerState<AdUnlockButton> {
     }
 
     final earned = await adService.showRewardedAd();
-    
+
     if (!mounted) return;
 
     if (earned) {
-      // Unlock for the full requested duration
-      await ref.read(rulesProvider.notifier).setTempUnlock(widget.rule.packageName, duration);
-      
+      // Unlock for the full requested duration (tempUnlock path)
+      await ref
+          .read(rulesProvider.notifier)
+          .setTempUnlock(widget.rule.packageName, duration);
+
+      // Refresh the UI to show unlock status
+      if (mounted) {
+        setState(() {});
+      }
+
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            "Unlocked for ${duration.inMinutes} minute${duration.inMinutes > 1 ? 's' : ''} 🎉",
+            "✅ App unlocked for ${duration.inMinutes} minute${duration.inMinutes > 1 ? 's' : ''}! Try opening it now. 🎉",
           ),
           backgroundColor: AppColors.mint,
-          duration: const Duration(seconds: 4),
+          duration: const Duration(seconds: 6),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     } else {
-      // User didn't watch the ad fully
+      // User didn't watch the ad fully / or ad failed
       final error = adService.lastLoadError;
       String errorMsg = 'Ad not available right now';
       if (error != null) {
         final code = error.code;
-        if (code == 3) { // ERROR_CODE_NO_FILL
+        if (code == 3) {
           errorMsg = 'No ads available. Please try again later.';
-        } else if (code == 2) { // ERROR_CODE_NETWORK_ERROR
+        } else if (code == 2) {
           errorMsg = 'Network error. Check your connection.';
-        } else if (code == 1) { // ERROR_CODE_INVALID_REQUEST
+        } else if (code == 1) {
           errorMsg = 'Ad configuration error. Please contact support.';
         } else {
           errorMsg = 'Unable to load ad (Error $code). Please try again.';
@@ -83,9 +95,9 @@ class _AdUnlockButtonState extends ConsumerState<AdUnlockButton> {
         _errorMessage = errorMsg;
       });
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text("You must watch the full ad to unlock"),
-          duration: Duration(seconds: 3),
+        SnackBar(
+          content: Text(_errorMessage ?? "You must watch the full ad to unlock"),
+          duration: const Duration(seconds: 3),
         ),
       );
     }

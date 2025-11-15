@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:installed_apps/app_info.dart';
+import 'package:device_apps/device_apps.dart';
 import '../../controllers/rules_controller.dart';
 import '../../models/app_rule.dart';
 import '../pages/app_picker_page.dart';
 import '../pages/group_editor_page.dart';
 import 'lock_options_sheet.dart';
 import '../../models/lock_request.dart';
+import '../theme.dart';
 
 class FabAdd extends ConsumerWidget {
   const FabAdd({super.key});
 
   Future<void> _handleQuickLock(BuildContext context, WidgetRef ref) async {
-    final picked = await Navigator.of(context).push<AppInfo>(
+    final picked = await Navigator.of(context).push<Application>(
       MaterialPageRoute(builder: (_) => const AppPickerPage()),
     );
     if (picked == null || !context.mounted) return;
@@ -21,13 +22,13 @@ class FabAdd extends ConsumerWidget {
     if (context.mounted) {
       final wantMsg = await showDialog<bool>(
         context: context,
-        builder: (_) => _AskMessageDialog(appName: picked.name),
+        builder: (_) => _AskMessageDialog(appName: picked.appName),
       );
 
       if (wantMsg == true && context.mounted) {
         message = await showDialog<String>(
           context: context,
-          builder: (_) => _EnterMessageDialog(appName: picked.name),
+          builder: (_) => _EnterMessageDialog(appName: picked.appName),
         );
         message = (message == null || message.trim().isEmpty) ? null : message.trim();
       }
@@ -39,25 +40,60 @@ class FabAdd extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => LockOptionsSheet(appName: picked.name),
+      builder: (_) => LockOptionsSheet(appName: picked.appName),
     );
 
     if (res == null || !context.mounted) return;
 
+    final messenger = ScaffoldMessenger.of(context);
+
     if (res.mode == LockMode.quick) {
       await ref.read(rulesProvider.notifier).addQuick(
             picked.packageName,
-            picked.name,
+            picked.appName,
             res.duration!,
             message,
           );
+      
+      // Show snackbar message
+      final minutes = res.duration!.inMinutes;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            "🔒 ${picked.appName} locked for $minutes minute${minutes > 1 ? 's' : ''}",
+          ),
+          backgroundColor: AppColors.accent,
+          duration: const Duration(seconds: 3),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
     } else {
       await ref.read(rulesProvider.notifier).addScheduled(
             picked.packageName,
-            picked.name,
+            picked.appName,
             res.schedule!,
             message,
           );
+      
+      // Show snackbar message for scheduled lock
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            "🔒 ${picked.appName} locked on schedule",
+          ),
+          backgroundColor: AppColors.accent,
+          duration: const Duration(seconds: 3),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
     }
   }
 

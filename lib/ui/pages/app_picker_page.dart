@@ -1,7 +1,7 @@
-
 import 'package:flutter/material.dart';
-import 'package:installed_apps/app_info.dart';
-import 'package:installed_apps/installed_apps.dart';
+import 'package:flutter/services.dart';
+import 'dart:io';
+import 'package:device_apps/device_apps.dart';
 import '../theme.dart';
 import '../../utils/app_name_formatter.dart';
 
@@ -13,9 +13,11 @@ class AppPickerPage extends StatefulWidget {
 }
 
 class _AppPickerPageState extends State<AppPickerPage> {
-  List<AppInfo> _apps = [], _filtered = [];
+  List<Application> _apps = [], _filtered = [];
   final _searchCtl = TextEditingController();
   bool _loading = true;
+  static const MethodChannel _channel = MethodChannel('zensta/permissions');
+  Set<String> _userInstalledPackages = {};
 
   @override
   void initState() {
@@ -27,7 +29,8 @@ class _AppPickerPageState extends State<AppPickerPage> {
         _filtered = _apps
             .where((a) {
               final cleanName = AppNameFormatter.getCleanName(a).toLowerCase();
-              return cleanName.contains(q) || a.name.toLowerCase().contains(q);
+              return cleanName.contains(q) ||
+                  a.appName.toLowerCase().contains(q);
             })
             .toList();
       });
@@ -35,11 +38,26 @@ class _AppPickerPageState extends State<AppPickerPage> {
   }
 
   Future<void> _load() async {
-    final all = await InstalledApps.getInstalledApps(true, true);
-    all.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    // Directly get all user-installed, launchable apps with icons
+    final installedApps = await DeviceApps.getInstalledApplications(
+      includeSystemApps: false,        // only apps you installed (Instagram, WhatsApp, games, etc.)
+      includeAppIcons: true,           // we need icons
+      onlyAppsWithLaunchIntent: true,  // only apps that can be opened
+    );
+
+    // Optional: don’t show your own app in the list
+    installedApps.removeWhere(
+      (app) => app.packageName == 'com.example.zensta',
+    );
+
+    // Sort A → Z by app name
+    installedApps.sort(
+      (a, b) => a.appName.toLowerCase().compareTo(b.appName.toLowerCase()),
+    );
+
     setState(() {
-      _apps = all;
-      _filtered = all;
+      _apps = installedApps;
+      _filtered = installedApps;
       _loading = false;
     });
   }
@@ -68,14 +86,15 @@ class _AppPickerPageState extends State<AppPickerPage> {
                     itemCount: _filtered.length,
                     itemBuilder: (_, i) {
                       final app = _filtered[i];
-                      final iconBytes = app.icon;
+                      final iconBytes =
+                          (app is ApplicationWithIcon) ? app.icon : null;
                       final ImageProvider<Object>? iconProvider =
                           (iconBytes != null && iconBytes.isNotEmpty)
                               ? MemoryImage(iconBytes)
                               : null;
 
                       final cleanName = AppNameFormatter.getCleanName(app);
-                      
+
                       return Container(
                         margin: const EdgeInsets.symmetric(
                           horizontal: 16,

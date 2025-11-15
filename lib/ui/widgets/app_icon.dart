@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:installed_apps/app_info.dart';
-import 'package:installed_apps/installed_apps.dart';
+import 'package:device_apps/device_apps.dart';
 import '../theme.dart';
 
 class AppIcon extends StatefulWidget {
@@ -29,17 +28,10 @@ class _AppIconState extends State<AppIcon> {
 
   Future<void> _load() async {
     try {
-      final apps = await InstalledApps.getInstalledApps(true, true);
-      AppInfo? match;
-      for (final a in apps) {
-        if (a.packageName == widget.package) {
-          match = a;
-          break;
-        }
-      }
-      if (!mounted) return;
-      if (match != null && match.icon != null && match.icon!.isNotEmpty) {
-        setState(() => bytes = match!.icon);
+      final app = await DeviceApps.getApp(widget.package, true);
+      if (!mounted || app == null) return;
+      if (app is ApplicationWithIcon && app.icon != null) {
+        setState(() => bytes = app.icon);
       }
     } catch (_) {}
   }

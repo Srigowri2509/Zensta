@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/app_rule.dart';
 import '../../controllers/rules_controller.dart';
-import '../../controllers/ad_unlock_controller.dart';
 import '../theme.dart';
 import 'app_icon.dart';
 import 'ad_unlock_button.dart';
@@ -36,10 +35,9 @@ class LockCard extends ConsumerWidget {
     final progress = rule.progressPercent;
     final canWatchAd = rule.canWatchAdToUnlock && locked;
     
-    // Check if temporarily unlocked
-    final adUnlockState = ref.watch(adUnlockProvider);
-    final unlockState = adUnlockState[rule.packageName];
-    final isTemporarilyUnlocked = unlockState?.isActive ?? false;
+    // Check if temporarily unlocked (using tempUnlockUntil from the rule)
+    final isTemporarilyUnlocked = rule.tempUnlockUntil != null && 
+                                  rule.tempUnlockUntil!.isAfter(DateTime.now());
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -118,11 +116,41 @@ class LockCard extends ConsumerWidget {
               const SizedBox(height: 10),
 
               // Temporary unlock timer
-              if (isTemporarilyUnlocked && unlockState!.unlockExpiresAt != null) ...[
+              if (isTemporarilyUnlocked && rule.tempUnlockUntil != null) ...[
                 const SizedBox(height: 10),
-                Center(
-                  child: UnlockTimerWidget(
-                    expiresAt: unlockState.unlockExpiresAt!,
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.mint.withValues(alpha: 77),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.mint, width: 2),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.lock_open,
+                            color: AppColors.ink,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'App is UNLOCKED',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      UnlockTimerWidget(
+                        expiresAt: rule.tempUnlockUntil!,
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -186,34 +214,22 @@ class LockCard extends ConsumerWidget {
               ],
 
               // Bottom row
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.mint.withValues(alpha: 46),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      _modeLabel(),
-                      style: const TextStyle(
-                        color: AppColors.ink,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.mint.withValues(alpha: 46),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _modeLabel(),
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontWeight: FontWeight.w600,
                   ),
-                  const Spacer(),
-                  TextButton.icon(
-                    onPressed: () async {
-                      await ref.read(rulesProvider.notifier).tryRemove(rule);
-                    },
-                    icon: const Icon(Icons.delete_outline),
-                    label: const Text("Remove"),
-                  ),
-                ],
+                ),
               ),
             ],
           ),

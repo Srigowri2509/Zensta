@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:async';
 import 'package:google_fonts/google_fonts.dart';
 import '../../controllers/rules_controller.dart';
+import '../../models/app_rule.dart';
 import '../../services/ad_service.dart';
+import '../../services/usage_tracking_service.dart';
 import '../theme.dart';
 import '../widgets/lock_card.dart';
 import '../widgets/group_card.dart';
@@ -16,26 +18,125 @@ class HomePage extends ConsumerStatefulWidget {
   ConsumerState<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends ConsumerState<HomePage> {
+class _HomePageState extends ConsumerState<HomePage> with WidgetsBindingObserver {
   final AdService _adService = AdService();
   Timer? _ticker;
+  Timer? _syncTicker;
+  final Map<String, bool> _previousUnlockStates = {}; // Track previous unlock states
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _adService.loadRewardedAd();
     // Start a periodic timer to update UI clocks/progress in real-time.
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       // Rebuild the page to update remaining/progress displays.
       setState(() {});
+      // Check for unlock state changes and show snackbars
+      _checkUnlockStateChanges();
     });
+    // Sync lock state every 1 second to ensure temp unlocks expire properly and re-lock immediately
+    // This ensures the app locks as soon as the temp unlock time expires
+    _syncTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _syncLockStates();
+    });
+  }
+
+  void _checkUnlockStateChanges() {
+    final rules = ref.read(rulesProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    
+    for (final rule in rules) {
+      final wasUnlocked = _previousUnlockStates[rule.packageName] ?? false;
+      final isUnlocked = rule.tempUnlockUntil != null && 
+                         rule.tempUnlockUntil!.isAfter(DateTime.now());
+      
+      // Check if unlock state changed
+      if (isUnlocked != wasUnlocked) {
+        _previousUnlockStates[rule.packageName] = isUnlocked;
+        
+        if (isUnlocked && rule.tempUnlockUntil != null) {
+          // App just got unlocked
+          final remaining = rule.tempUnlockUntil!.difference(DateTime.now());
+          final minutes = remaining.inMinutes;
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                "✅ ${rule.appName} unlocked for $minutes minute${minutes > 1 ? 's' : ''}!",
+              ),
+              backgroundColor: AppColors.mint,
+              duration: const Duration(seconds: 3),
+              behavior: SnackBarBehavior.floating,
+              margin: const EdgeInsets.all(16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          );
+        } else if (!isUnlocked && wasUnlocked) {
+          // App just got locked again
+          final remaining = rule.remaining;
+          final minutes = remaining.inMinutes;
+          if (minutes > 0) {
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  "🔒 ${rule.appName} locked again. Remaining: $minutes minute${minutes > 1 ? 's' : ''}",
+                ),
+                backgroundColor: AppColors.accent,
+                duration: const Duration(seconds: 3),
+                behavior: SnackBarBehavior.floating,
+                margin: const EdgeInsets.all(16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    // When app comes to foreground, immediately sync lock states
+    // This ensures temp unlock expiration is checked immediately
+    if (state == AppLifecycleState.resumed) {
+      _syncLockStates();
+    }
+  }
+
+  void _syncLockStates() {
+    // Sync all rules to ensure Android keys are updated when temp unlocks expire
+    // This is called periodically to ensure locks are re-enabled when temp unlocks expire
+    ref.read(rulesProvider.notifier).syncAllRules();
   }
 
   @override
   Widget build(BuildContext context) {
-    final rules = ref.watch(rulesProvider);
+    final allRules = ref.watch(rulesProvider);
     final groups = ref.read(rulesProvider.notifier).groups;
+    final now = DateTime.now();
+
+    // Filter out expired quick locks - only show active locks and scheduled locks
+    // Note: Expired quick locks are automatically removed by syncAllRules() which runs every second
+    final activeRules = allRules.where((rule) {
+      // Keep scheduled locks (they'll be active again based on schedule)
+      if (rule.mode == LockMode.scheduled) return true;
+      
+      // For quick locks, only show if they're still active (not expired)
+      if (rule.mode == LockMode.quick) {
+        // Hide expired quick locks - they'll be removed from state by syncAllRules()
+        return rule.lockedUntil != null && rule.lockedUntil!.isAfter(now);
+      }
+      
+      return true;
+    }).toList();
 
     return Scaffold(
       appBar: AppBar(title: const Text("Zensta")),
@@ -47,10 +148,15 @@ class _HomePageState extends ConsumerState<HomePage> {
             child: _HeaderHero(),
           ),
           const SizedBox(height: 8),
-          if (rules.isEmpty)
+          if (activeRules.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: _DailyStatsWidget(),
+            ),
+          if (activeRules.isEmpty)
             const _EmptyState()
           else
-            ...rules.map((r) => LockCard(
+            ...activeRules.map((r) => LockCard(
                   rule: r,
                   onWatchAd: () => _handleWatchAd(r.packageName),
                 )),
@@ -73,7 +179,9 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _syncTicker?.cancel();
     super.dispose();
   }
 
@@ -153,20 +261,177 @@ class _HomePageState extends ConsumerState<HomePage> {
       // Unlock for the full requested duration
       await ref.read(rulesProvider.notifier).setTempUnlock(packageName, duration);
       
+      // Refresh the UI
+      setState(() {});
+      
+      // Get app name for better message
+      final rules = ref.read(rulesProvider);
+      final appName = rules.firstWhere(
+        (r) => r.packageName == packageName,
+        orElse: () => throw StateError('App not found'),
+      ).appName;
+      
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            "Unlocked for ${duration.inMinutes} minute${duration.inMinutes > 1 ? 's' : ''} 🎉\n"
+            "✅ $appName unlocked for ${duration.inMinutes} minute${duration.inMinutes > 1 ? 's' : ''}! Wait 1 second, then try opening it. 🎉\n"
             "Watched $adCount ad${adCount > 1 ? 's' : ''}",
           ),
           backgroundColor: AppColors.mint,
-          duration: const Duration(seconds: 4),
+          duration: const Duration(seconds: 6),
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     }
 
     // Preload next ad for future use
-    _adService.loadRewardedAd();
+    _adService.loadRewardedAd(    );
+  }
+}
+
+class _DailyStatsWidget extends ConsumerStatefulWidget {
+  const _DailyStatsWidget();
+
+  @override
+  ConsumerState<_DailyStatsWidget> createState() => _DailyStatsWidgetState();
+}
+
+class _DailyStatsWidgetState extends ConsumerState<_DailyStatsWidget> {
+  Map<String, Duration>? _dailyLockedTimes;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStats();
+  }
+
+  Future<void> _loadStats() async {
+    final service = UsageTrackingService();
+    final history = await service.getUsageHistory(days: 7);
+    
+    final Map<String, Duration> dailyTimes = {};
+    
+    for (final record in history) {
+      if (record.hadActiveLocks) {
+        final total = record.appUsageTimes.values.fold<Duration>(
+          Duration.zero,
+          (sum, duration) => sum + duration,
+        );
+        final dayKey = _formatDate(record.date);
+        dailyTimes[dayKey] = total;
+      }
+    }
+    
+    if (mounted) {
+      setState(() {
+        _dailyLockedTimes = dailyTimes;
+      });
+    }
+  }
+
+  String _formatDate(DateTime date) {
+    final today = DateTime.now();
+    final difference = today.difference(date).inDays;
+    
+    if (difference == 0) return 'Today';
+    if (difference == 1) return 'Yesterday';
+    if (difference < 7) {
+      const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      return weekdays[date.weekday % 7];
+    }
+    return '${date.month}/${date.day}';
+  }
+
+  String _formatDuration(Duration duration) {
+    final hours = duration.inHours;
+    final minutes = duration.inMinutes % 60;
+    
+    if (hours > 0) {
+      return '${hours}h ${minutes}m';
+    }
+    return '${minutes}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_dailyLockedTimes == null || _dailyLockedTimes!.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final entries = _dailyLockedTimes!.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Colors.black12,
+            blurRadius: 8,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.bar_chart, color: AppColors.accent, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Locked Time by Day',
+                style: GoogleFonts.poppins(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                  color: AppColors.ink,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...entries.map((entry) {
+            final hours = entry.value.inHours;
+            final minutes = entry.value.inMinutes % 60;
+            final hoursText = hours > 0 ? '$hours hour${hours > 1 ? 's' : ''}' : '';
+            final minutesText = minutes > 0 ? '$minutes minute${minutes > 1 ? 's' : ''}' : '';
+            final timeText = hours > 0 
+                ? (minutes > 0 ? '$hoursText $minutesText' : hoursText)
+                : minutesText;
+            
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    entry.key,
+                    style: GoogleFonts.poppins(
+                      fontSize: 14,
+                      color: AppColors.ink.withValues(alpha: 179),
+                    ),
+                  ),
+                  Text(
+                    timeText,
+                    style: GoogleFonts.poppins(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+        ],
+      ),
+    );
   }
 }
 

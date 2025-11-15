@@ -76,22 +76,35 @@ class RulesController extends StateNotifier<List<AppRule>> {
     return true;
   }
 
+  /// Set a temporary unlock window for [packageName] for [duration].
+  /// Implementation notes:
+  /// - Do NOT change the real lock timestamp; only set tempUnlockUntil.
+  /// - While tempUnlockUntil is active, we write a *past* timestamp to the lock key
+  ///   so the Android service sees the app as unlocked.
+  /// - Expired temp unlocks are automatically cleaned up by _syncAndroidKeysForPackage
+  ///   which is called periodically by the home page sync timer.
   Future<void> setTempUnlock(String packageName, Duration duration) async {
     final tempUntil = DateTime.now().add(duration);
-    final updated = state.map((rule) {
-      if (rule.packageName == packageName) {
-        return rule.copyWith(tempUnlockUntil: tempUntil);
-      }
-      return rule;
+
+    // Update in-memory state: set tempUnlockUntil only
+    state = state.map((rule) {
+      if (rule.packageName != packageName) return rule;
+      return rule.copyWith(tempUnlockUntil: tempUntil);
     }).toList();
-    
-    state = updated;
+
+    // Persist rules and sync Android keys
+    // This will write a past timestamp to the lock key so Android allows access
     await store.writeAll(state, _groups);
     await _syncAndroidKeysForPackage(packageName);
+    
+    // Note: No need for Future.delayed cleanup here because:
+    // 1. The periodic sync in home_page.dart calls syncAllRules() every second
+    // 2. syncAllRules() calls _syncAndroidKeysForPackage for each rule
+    // 3. _syncAndroidKeysForPackage automatically detects expired temp unlocks and clears them
+    // This ensures locks are restored immediately when temp unlock expires
   }
 
   /// Reduce the active lock for [packageName] by [duration].
-  ///
   /// For quick locks, subtracts the duration from the lockedUntil time.
   /// For scheduled locks, if the remaining window is <= duration, it will
   /// temporarily unlock until the window end; otherwise it will temporarily
@@ -111,7 +124,7 @@ class RulesController extends StateNotifier<List<AppRule>> {
             packageName: rule.packageName,
             appName: rule.appName,
             until: now,
-            totalDuration: rule.totalDuration ?? Duration(seconds: 1),
+            totalDuration: rule.totalDuration ?? const Duration(seconds: 1),
             message: rule.customMessage,
             tempUnlockUntil: rule.tempUnlockUntil,
           );
@@ -120,7 +133,7 @@ class RulesController extends StateNotifier<List<AppRule>> {
           packageName: rule.packageName,
           appName: rule.appName,
           until: newUntil,
-          totalDuration: rule.totalDuration ?? Duration(seconds: 1),
+          totalDuration: rule.totalDuration ?? const Duration(seconds: 1),
           message: rule.customMessage,
           tempUnlockUntil: rule.tempUnlockUntil,
         );
@@ -170,6 +183,38 @@ class RulesController extends StateNotifier<List<AppRule>> {
     }
   }
 
+  /// Sync all rules to Android shared preferences
+  /// This ensures lock states are updated when temp unlocks expire
+  /// Also removes expired quick locks automatically and immediately
+  Future<void> syncAllRules() async {
+    final now = DateTime.now();
+    
+    // STEP 1: Remove expired quick locks IMMEDIATELY (before syncing anything)
+    // This ensures they disappear from the list as soon as time expires
+    final expiredQuickLocks = <AppRule>[];
+    for (final rule in state) {
+      if (rule.mode == LockMode.quick) {
+        final isExpired = rule.lockedUntil == null || rule.lockedUntil!.isBefore(now);
+        if (isExpired) {
+          expiredQuickLocks.add(rule);
+        }
+      }
+    }
+    
+    // Remove expired quick locks immediately - this updates state and removes from storage
+    if (expiredQuickLocks.isNotEmpty) {
+      for (final expiredRule in expiredQuickLocks) {
+        await tryRemove(expiredRule);
+      }
+    }
+    
+    // STEP 2: Sync Android keys for remaining active rules only
+    // (Expired quick locks are already removed, so we sync the updated state)
+    for (final rule in state) {
+      await _syncAndroidKeysForPackage(rule.packageName);
+    }
+  }
+
   Future<void> _syncAndroidKeysForPackage(String packageName) async {
     final sp = await SharedPreferences.getInstance();
     AppRule? found;
@@ -183,25 +228,37 @@ class RulesController extends StateNotifier<List<AppRule>> {
     final lockKey = 'lock_$packageName';
     final msgKey = 'msg_$packageName';
 
+    final now = DateTime.now();
+
+    // If rule not found => remove keys
     if (found == null) {
       await sp.remove(lockKey);
       await sp.remove(msgKey);
       return;
     }
 
-    // Check temp unlock first
-    if (found.tempUnlockUntil != null &&
-        found.tempUnlockUntil!.isAfter(DateTime.now())) {
-      await sp.remove(lockKey);
-      await sp.remove(msgKey);
+    // If temp unlock active -> set lock key to a past timestamp so Android allows access.
+    if (found.tempUnlockUntil != null && found.tempUnlockUntil!.isAfter(now)) {
+      final pastTimestamp = now.subtract(const Duration(days: 1)).millisecondsSinceEpoch.toString();
+      await sp.setString(lockKey, pastTimestamp);
+      await sp.remove(msgKey); // remove message while temporarily unlocked
       return;
+    }
+
+    // If temp unlock exists but already expired -> clear it and continue with real lock
+    if (found.tempUnlockUntil != null && found.tempUnlockUntil!.isBefore(now)) {
+      // Clear the expired tempUnlock in-memory and persist
+      final cleared = found.copyWith(tempUnlockUntil: null);
+      state = [...state.where((r) => r.packageName != packageName), cleared];
+      await store.writeAll(state, _groups);
+      found = cleared;
     }
 
     // Determine current active window end time
     int? untilMs;
     if (found.mode == LockMode.quick) {
       final until = found.lockedUntil;
-      if (until != null && until.isAfter(DateTime.now())) {
+      if (until != null && until.isAfter(now)) {
         untilMs = until.millisecondsSinceEpoch;
       }
     } else {
@@ -217,7 +274,6 @@ class RulesController extends StateNotifier<List<AppRule>> {
       if (msg != null && msg.trim().isNotEmpty) {
         await sp.setString(msgKey, msg.trim());
       } else {
-        // Set default message if no custom message
         await sp.setString(msgKey, "This app is locked. Stay focused! ✨");
       }
     } else {

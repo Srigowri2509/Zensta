@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:installed_apps/app_info.dart';
+import 'package:device_apps/device_apps.dart';
 import '../../controllers/rules_controller.dart';
 import '../../models/app_group.dart';
 import '../../models/schedule.dart';
@@ -10,7 +10,9 @@ import '../theme.dart';
 import 'app_picker_page.dart';
 
 class GroupEditorPage extends ConsumerStatefulWidget {
-  const GroupEditorPage({super.key});
+  final AppGroup? group; // Optional group for editing
+
+  const GroupEditorPage({super.key, this.group});
 
   @override
   ConsumerState<GroupEditorPage> createState() => _GroupEditorPageState();
@@ -23,10 +25,58 @@ class _GroupEditorPageState extends ConsumerState<GroupEditorPage> {
   TimeOfDay start = const TimeOfDay(hour: 9, minute: 0);
   TimeOfDay end = const TimeOfDay(hour: 17, minute: 0);
 
-  final List<AppInfo> picked = [];
+  final List<Application> picked = [];
+  String? _editingGroupId; // Store the ID when editing
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.group != null) {
+      // Pre-fill form when editing
+      _editingGroupId = widget.group!.id;
+      nameCtl.text = widget.group!.title;
+      msgCtl.text = widget.group!.customMessage ?? '';
+      daysMask = widget.group!.schedule.daysMask;
+      start = widget.group!.schedule.start;
+      end = widget.group!.schedule.end;
+      _loadGroupApps();
+    }
+  }
+
+  Future<void> _loadGroupApps() async {
+    if (widget.group == null) return;
+    
+    setState(() => _loading = true);
+    
+    // Load Application objects from package names
+    final apps = <Application>[];
+    for (final packageName in widget.group!.packages) {
+      try {
+        final app = await DeviceApps.getApp(packageName, true);
+        if (app != null) {
+          apps.add(app);
+        } else {
+          // If app not found, create a minimal representation from stored name
+          // This is a fallback if the app was uninstalled
+          final appName = widget.group!.names[packageName] ?? packageName;
+          // We'll handle this differently - for now just skip
+        }
+      } catch (e) {
+        // Skip apps that can't be loaded
+      }
+    }
+    
+    if (mounted) {
+      setState(() {
+        picked.addAll(apps);
+        _loading = false;
+      });
+    }
+  }
 
   Future<void> _pickApp() async {
-    final app = await Navigator.of(context).push<AppInfo>(
+    final app = await Navigator.of(context).push<Application>(
       MaterialPageRoute(builder: (_) => const AppPickerPage()),
     );
     if (app != null &&
@@ -36,10 +86,21 @@ class _GroupEditorPageState extends ConsumerState<GroupEditorPage> {
   }
 
   @override
+  void dispose() {
+    nameCtl.dispose();
+    msgCtl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("New Group")),
-      body: ListView(
+      appBar: AppBar(
+        title: Text(widget.group == null ? "New Group" : "Edit Group"),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
         padding: const EdgeInsets.all(16),
         children: [
           TextField(
@@ -102,10 +163,10 @@ class _GroupEditorPageState extends ConsumerState<GroupEditorPage> {
             (a) => ListTile(
               leading: CircleAvatar(
                 child: Text(
-                  a.name.isNotEmpty ? a.name[0].toUpperCase() : "?",
+                  a.appName.isNotEmpty ? a.appName[0].toUpperCase() : "?",
                 ),
               ),
-              title: Text(a.name),
+              title: Text(a.appName),
               subtitle: Text(a.packageName),
               trailing: IconButton(
                 icon: const Icon(Icons.close),
@@ -139,17 +200,26 @@ class _GroupEditorPageState extends ConsumerState<GroupEditorPage> {
                 start: start,
                 end: end,
               );
-              final id = nameCtl.text
-                  .trim()
-                  .toLowerCase()
-                  .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-                  .replaceAll(RegExp(r'^_+|_+$'), '');
-              final pkg = picked.map((e) => e.packageName).toList();
-              final names = {for (final a in picked) a.packageName: a.name};
-              final g = AppGroup(
-                id: id.isEmpty
+              // Use existing ID when editing, otherwise generate new one
+              String id;
+              if (_editingGroupId != null) {
+                // Editing: use existing ID
+                id = _editingGroupId!;
+              } else {
+                // Creating: generate ID from name, or use timestamp as fallback
+                final generatedId = nameCtl.text
+                    .trim()
+                    .toLowerCase()
+                    .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+                    .replaceAll(RegExp(r'^_+|_+$'), '');
+                id = generatedId.isEmpty
                     ? 'group_${DateTime.now().millisecondsSinceEpoch}'
-                    : id,
+                    : generatedId;
+              }
+              final pkg = picked.map((e) => e.packageName).toList();
+              final names = {for (final a in picked) a.packageName: a.appName};
+              final g = AppGroup(
+                id: id,
                 title: nameCtl.text.trim(),
                 packages: pkg,
                 names: names,

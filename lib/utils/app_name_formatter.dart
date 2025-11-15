@@ -1,8 +1,8 @@
-import 'package:installed_apps/app_info.dart';
+import 'package:device_apps/device_apps.dart';
 
 class AppNameFormatter {
-  static String getCleanName(AppInfo app) {
-    String name = app.name;
+  static String getCleanName(Application app) {
+    String name = app.appName;
 
     // Remove patterns like "android/", "com.", etc.
     if (name.contains('/')) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../models/app_group.dart';
 import '../theme.dart';
+import '../pages/group_editor_page.dart';
 
 class GroupCard extends StatelessWidget {
   final AppGroup group;
@@ -39,41 +40,53 @@ class GroupCard extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(26),
-        child: Container(
+        child: Material(
           color: AppColors.card,
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Row(
-            children: [
-              const Icon(Icons.folder_special, color: AppColors.accent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      group.title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      "${_daysLabel()}  •  ${two(s.hour)}:${two(s.minute)}–${two(e.hour)}:${two(e.minute)}",
-                      style: TextStyle(
-                        color: Colors.black.withValues(alpha: 140),
-                      ),
-                    ),
-                    Text(
-                      "${group.packages.length} apps",
-                      style: TextStyle(
-                        color: Colors.black.withValues(alpha: 140),
-                      ),
-                    ),
-                  ],
+          child: InkWell(
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => GroupEditorPage(group: group),
                 ),
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder_special, color: AppColors.accent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          group.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          "${_daysLabel()}  •  ${two(s.hour)}:${two(s.minute)}–${two(e.hour)}:${two(e.minute)}",
+                          style: TextStyle(
+                            color: Colors.black.withValues(alpha: 140),
+                          ),
+                        ),
+                        Text(
+                          "${group.packages.length} apps",
+                          style: TextStyle(
+                            color: Colors.black.withValues(alpha: 140),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.edit, color: AppColors.accent, size: 20),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
