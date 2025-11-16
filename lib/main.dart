@@ -5,9 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'dart:io';
+import 'package:flutter/services.dart';
 
 import 'ui/theme.dart';
 import 'ui/pages/setup_page.dart';
+import 'ui/pages/root_nav.dart';
 import 'services/usage_tracking_service.dart';
 import 'services/ad_service.dart';
 
@@ -59,8 +62,88 @@ class ZenstaApp extends StatelessWidget {
     return MaterialApp(
       title: 'Zensta',
       theme: zenTheme(),
-      home: const SetupPage(),
+      home: const PermissionGate(),
       debugShowCheckedModeBanner: false,
     );
+  }
+}
+
+/// Widget that checks permissions first, then shows the appropriate page
+class PermissionGate extends StatefulWidget {
+  const PermissionGate({super.key});
+
+  @override
+  State<PermissionGate> createState() => _PermissionGateState();
+}
+
+class _PermissionGateState extends State<PermissionGate> {
+  static const MethodChannel _channel = MethodChannel('zensta/permissions');
+  bool _isChecking = true;
+  bool _allGranted = false;
+
+  Future<bool> _canDrawOverlays() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('canDrawOverlays');
+      return res == true;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> _hasUsageAccess() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('hasUsageAccess');
+      return res == true;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> _isAccessibilityEnabled() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('isAccessibilityServiceEnabled');
+      return res == true;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<void> _checkPermissions() async {
+    final overlay = await _canDrawOverlays();
+    final usage = await _hasUsageAccess();
+    final acc = await _isAccessibilityEnabled();
+    final allGranted = overlay && usage && acc;
+    
+    if (mounted) {
+      setState(() {
+        _allGranted = allGranted;
+        _isChecking = false;
+      });
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _checkPermissions();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Show loading screen while checking
+    if (_isChecking) {
+      return Scaffold(
+        backgroundColor: AppColors.bg,
+        body: const Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+    
+    // Show appropriate page based on permission status
+    return _allGranted ? const RootNav() : const SetupPage();
   }
 }

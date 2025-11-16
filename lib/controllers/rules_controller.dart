@@ -19,6 +19,8 @@ class RulesController extends StateNotifier<List<AppRule>> {
   Future<void> _init() async {
     state = await store.readRules();
     _groups = await store.readGroups();
+    // Ensure all groups have corresponding scheduled rules
+    await _syncRulesFromGroups();
   }
 
   List<AppGroup> get groups => _groups;
@@ -65,7 +67,93 @@ class RulesController extends StateNotifier<List<AppRule>> {
 
   Future<void> upsertGroup(AppGroup g) async {
     _groups = [..._groups.where((x) => x.id != g.id), g];
+    
+    // Automatically create/update scheduled rules for all apps in the group
+    // This ensures apps in the group will automatically lock/unlock based on the schedule
+    for (final packageName in g.packages) {
+      final appName = g.names[packageName] ?? packageName;
+      
+      // Check if there's an existing rule for this package
+      final existingRuleIndex = state.indexWhere((r) => r.packageName == packageName);
+      DateTime? tempUnlock;
+      
+      if (existingRuleIndex >= 0) {
+        // Preserve temp unlock if it exists
+        tempUnlock = state[existingRuleIndex].tempUnlockUntil;
+      }
+      
+      // Create or update scheduled rule for this app with the group's schedule
+      final without = [...state]..removeWhere((r) => r.packageName == packageName);
+      final rule = AppRule.scheduled(
+        packageName: packageName,
+        appName: appName,
+        schedule: g.schedule,
+        message: g.customMessage,
+        tempUnlockUntil: tempUnlock,
+      );
+      state = [...without, rule];
+      
+      // Schedule notification and sync Android keys
+      await scheduleHalfwayNotification(rule);
+      await _syncAndroidKeysForPackage(packageName);
+    }
+    
     await store.writeAll(state, _groups);
+  }
+  
+  /// Sync rules from all groups to ensure apps in groups have scheduled rules
+  /// This is called on initialization to ensure groups are properly converted to rules
+  Future<void> _syncRulesFromGroups() async {
+    final updatedRules = <AppRule>[];
+    final packagesInGroups = <String>{};
+    
+    // For each group, ensure all apps have scheduled rules
+    for (final group in _groups) {
+      for (final packageName in group.packages) {
+        packagesInGroups.add(packageName);
+        final appName = group.names[packageName] ?? packageName;
+        
+        // Check if there's already a rule for this package
+        final existingRuleIndex = state.indexWhere((r) => r.packageName == packageName);
+        DateTime? tempUnlock;
+        String? customMessage = group.customMessage;
+        
+        if (existingRuleIndex >= 0) {
+          final existingRule = state[existingRuleIndex];
+          // Preserve temp unlock if it exists
+          tempUnlock = existingRule.tempUnlockUntil;
+          // If existing rule has a custom message and group doesn't, preserve it
+          if (customMessage == null && existingRule.customMessage != null) {
+            customMessage = existingRule.customMessage;
+          }
+        }
+        
+        // Create or update scheduled rule for this app with the group's schedule
+        final rule = AppRule.scheduled(
+          packageName: packageName,
+          appName: appName,
+          schedule: group.schedule,
+          message: customMessage,
+          tempUnlockUntil: tempUnlock,
+        );
+        updatedRules.add(rule);
+      }
+    }
+    
+    // Keep rules that are not part of any group (individual scheduled/quick locks)
+    for (final rule in state) {
+      if (!packagesInGroups.contains(rule.packageName)) {
+        updatedRules.add(rule);
+      }
+    }
+    
+    state = updatedRules;
+    await store.writeAll(state, _groups);
+    
+    // Sync all rules to Android
+    for (final rule in state) {
+      await _syncAndroidKeysForPackage(rule.packageName);
+    }
   }
 
   Future<bool> tryRemove(AppRule r) async {

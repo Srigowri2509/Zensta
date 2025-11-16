@@ -11,7 +11,6 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Button
 import android.widget.TextView
 import java.lang.Runnable
 
@@ -177,12 +176,6 @@ class AppLockService : AccessibilityService() {
             messageText?.text = customMessage
         } else {
             messageText?.text = defaultMessage
-        }
-
-        // Close button with smooth animation (if you allow manual close)
-        val closeButton = overlayView?.findViewById<Button>(R.id.close_button)
-        closeButton?.setOnClickListener {
-            removeOverlaySmooth()
         }
 
         try {

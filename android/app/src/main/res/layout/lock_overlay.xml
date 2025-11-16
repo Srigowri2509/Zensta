@@ -46,19 +46,6 @@
             android:textColor="#3D405B"
             android:textSize="16sp" />
 
-        <Button
-            android:id="@+id/close_button"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:layout_marginTop="20dp"
-            android:backgroundTint="#81B29A"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:text="OK"
-            android:textColor="#FFFFFF"
-            android:textSize="16sp" />
-
     </LinearLayout>
 
 </RelativeLayout>

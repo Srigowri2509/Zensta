@@ -96,8 +96,31 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // initial quick check
-    _checkPermissions();
+    // Check permissions and auto-navigate if already granted
+    _checkAndAutoNavigate();
+  }
+
+  Future<void> _checkAndAutoNavigate() async {
+    // Check permissions directly (without relying on state variable)
+    final overlay = await _canDrawOverlays();
+    final usage = await _hasUsageAccess();
+    final acc = await _isAccessibilityEnabled();
+    final allPermsGranted = overlay && usage && acc;
+    
+    // Update state
+    setState(() => allGranted = allPermsGranted);
+    
+    // If all permissions are granted, automatically navigate to home
+    // Use post-frame callback to ensure the widget tree is built
+    if (mounted && allPermsGranted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const RootNav()),
+          );
+        }
+      });
+    }
   }
 
   @override
@@ -114,7 +137,8 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
       if (_guidingFlow) {
         _onResumeDuringGuidedFlow();
       } else {
-        _checkPermissions();
+        // Check and auto-navigate if permissions are now granted
+        _checkAndAutoNavigate();
       }
     }
   }
@@ -140,11 +164,22 @@ class _SetupPageState extends State<SetupPage> with WidgetsBindingObserver {
       return;
     }
 
-    // all granted
+    // all granted - auto-navigate to home
     setState(() {
       _guidingFlow = false;
       allGranted = true;
     });
+    
+    // Automatically navigate to home when all permissions are granted
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const RootNav()),
+          );
+        }
+      });
+    }
   }
 
   Future<void> _startGuidedPermissionFlow() async {
